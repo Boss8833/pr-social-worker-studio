@@ -12,7 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PR_API_BASE = "https://api.pr.social/api/v1";
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 interface QueuedOrder {
   order_id: number | string;

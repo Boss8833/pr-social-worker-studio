@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: pr-social-worker-studio
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/pr/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PR_SOCIAL_API_TOKEN
+        sync: false
