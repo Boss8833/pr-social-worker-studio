@@ -1,0 +1,6 @@
+{
+  "name": "PR.social Worker Studio",
+  "description": "منصة أتمتة وإدارة حسابات وطلبات PR.social Worker API مع تشغيل الدفعات وتصدير أكواد البوت",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
