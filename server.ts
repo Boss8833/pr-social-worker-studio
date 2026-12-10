@@ -297,13 +297,25 @@ async function runWorkerIteration(): Promise<void> {
       }
 
       workerState.stats.errorsCount += 1;
-      workerState.lastError = errCode;
-      addLog("error", errCode, `فشل جلب الطلبات: ${errCode}`);
+      const upstreamMsg =
+        typeof data.message === "string" && data.message.trim() ? ` (${data.message.trim()})` : "";
+      const friendlyHint =
+        errCode === "account_not_confirmed"
+          ? "account_not_confirmed: لا يوجد حساب مؤكد لهذه الخدمة حاليًا — تأكد من إضافة الحساب في «أسطول الحسابات» واجتيازه الفحص، أو تأكيد حسابك على PR.social."
+          : errCode === "account_not_linked"
+          ? "account_not_linked: الحساب غير مرتبط بهذا المفتاح — أضفه أولاً من «أسطول الحسابات»."
+          : `${errCode}${upstreamMsg}`;
+
+      workerState.lastError = friendlyHint;
+      addLog("error", errCode, `فشل جلب الطلبات: ${friendlyHint}`);
 
       if (
         errCode === "api_token_invalid" ||
         errCode === "api_key_not_active" ||
-        errCode === "service_id_invalid"
+        errCode === "service_id_invalid" ||
+        errCode === "account_not_confirmed" ||
+        errCode === "account_not_linked" ||
+        errCode === "account_check_failed"
       ) {
         workerState.status = "error";
         workerState.nextPollAt = null;

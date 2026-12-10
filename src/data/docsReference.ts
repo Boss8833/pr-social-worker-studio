@@ -126,6 +126,7 @@ export const ERROR_CODES: ErrorCodeSpec[] = [
   { code: "completion_not_registered", category: "ليس خطأ", meaning: "أُغلق الطلب قبل وصول التقرير" },
   { code: "order_not_taken", category: "أصلح في البوت", meaning: "لم يعد الطلب مخصّصًا لهذا الحساب" },
   { code: "account_not_linked", category: "أصلح في البوت", meaning: "الحساب غير مرتبط بهذا المفتاح" },
+  { code: "account_not_confirmed", category: "أصلح في البوت", meaning: "الحساب غير مؤكد بعد (أو لا توجد حسابات مؤكدة مرتبطة لهذه المنصة)" },
   { code: "account_check_failed", category: "أصلح في البوت", meaning: "لم يجتز الحساب المراجعة" },
   { code: "service_id_invalid", category: "أصلح في البوت", meaning: "service_id غير معروف أو غير نشط" },
   { code: "account_identity_invalid", category: "أصلح في البوت", meaning: "لم يُرسل account_identity أو لا يمكن قراءته" },
