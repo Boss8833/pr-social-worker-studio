@@ -85,13 +85,13 @@ def login_with_password(username: str, password: str) -> tuple[str, str] | None:
     try:
         data = resp.json()
     except Exception:
-        print("تعذر قراءة رد تسجيل الدخول من إنستغرام.")
+        print("Instagram login failed: invalid response.")
         return None
 
     if data.get("authenticated") and s.cookies.get("sessionid"):
         return s.cookies.get("sessionid", ""), s.cookies.get("csrftoken", csrf)
 
-    print(f"لم يكتمل الدخول بكلمة المرور: {data.get('message') or data}")
+    print(f"Instagram login failed: {data.get('message') or data}")
     return None
 
 
@@ -100,17 +100,17 @@ def ask_token() -> str:
     if env_token.startswith("prsa_"):
         return env_token
     while True:
-        tok = input("أدخل مفتاح PR.social API (يبدأ بـ prsa_): ").strip()
+        tok = input("PR.social API Key (prsa_...): ").strip()
         if tok.startswith("prsa_"):
             return tok
-        print("المفتاح غير صحيح، يجب أن يبدأ بـ prsa_")
+        print("Invalid key. It must start with prsa_")
 
 
 def load_or_add_accounts() -> dict[str, requests.Session]:
     sessions: dict[str, requests.Session] = {}
     existing = sorted(SESSIONS_DIR.glob("*.json"))
     if existing:
-        print(f"\nتم العثور على {len(existing)} جلسة محفوظة:")
+        print(f"\nFound {len(existing)} saved account(s):")
         for f in existing:
             try:
                 saved = json.loads(f.read_text(encoding="utf-8"))
@@ -119,24 +119,23 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
                 csrf = str(saved.get("csrftoken", "")).strip()
                 if sid:
                     sessions[uname] = make_ig_session(sid, csrf)
-                    print(f"  - @{uname} (جاهز)")
+                    print(f"  - @{uname} (ready)")
             except Exception as exc:
-                print(f"  - {f.name} (خطأ: {exc})")
+                print(f"  - {f.name} (error: {exc})")
 
-    add_more = "y" if not sessions else input("\nهل تريد إضافة حساب إنستغرام آخر؟ (y/n): ").strip().lower()
+    add_more = "y" if not sessions else input("\nAdd another Instagram account? (y/n): ").strip().lower()
     while add_more == "y":
-        username = input("اسم مستخدم إنستغرام (بدون @): ").strip().lstrip("@")
+        username = input("Instagram Username (no @): ").strip().lstrip("@")
         if not username:
             break
 
-        mode = input("اختر طريقة الربط: [1] لصق sessionid (الأضمن)  [2] اسم المستخدم وكلمة المرور [1]: ").strip()
+        pwd = getpass.getpass("Instagram Password (or press Enter to paste sessionid): ")
         creds: tuple[str, str] | None = None
-        if mode == "2":
-            pwd = getpass.getpass("كلمة مرور إنستغرام: ")
-            creds = login_with_password(username, pwd)
+        if pwd.strip():
+            creds = login_with_password(username, pwd.strip())
 
         if not creds:
-            sid = input("الصق قيمة cookie الـ sessionid لحسابك: ").strip()
+            sid = input("Paste Instagram sessionid cookie: ").strip()
             if sid:
                 creds = (sid, "")
 
@@ -156,9 +155,9 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
                 encoding="utf-8",
             )
             sessions[username.lower()] = sess
-            print(f"تم حفظ جلسة @{username} في {out_file}.")
+            print(f"Saved @{username} session!")
 
-        add_more = input("إضافة حساب آخر؟ (y/n): ").strip().lower()
+        add_more = input("Add another account? (y/n): ").strip().lower()
 
     return sessions
 
@@ -172,20 +171,20 @@ def link_accounts_to_pr(token: str, usernames: list[str]) -> bool:
     ).json()
 
     if "error" in resp:
-        print(f"خطأ عند ربط الحسابات: {resp['error']}")
+        print(f"Link error: {resp['error']}")
         return False
 
     print(
-        f"\nنتيجة الربط -> مضاف: {resp.get('added', 0)} | "
-        f"مرتبط مسبقًا: {resp.get('already_yours', 0)} | "
-        f"نشط حاليًا: {resp.get('total_active', 0)}"
+        f"\nLinked -> added: {resp.get('added', 0)} | "
+        f"already_yours: {resp.get('already_yours', 0)} | "
+        f"total_active: {resp.get('total_active', 0)}"
     )
     if resp.get("on_site"):
-        print(f"تنبيه (on_site): الحسابات {resp['on_site']} مسجلة على الموقع الرئيسي ولا تقبل API.")
+        print(f"[on_site] Already used on pr.social website (cannot use in API): {resp['on_site']}")
     if resp.get("taken"):
-        print(f"تنبيه (taken): الحسابات {resp['taken']} مرتبطة بمفتاح آخر.")
+        print(f"[taken] Used by another API key: {resp['taken']}")
     if resp.get("confirm"):
-        print(f"تأكيد مطلوب: {resp['confirm']}")
+        print(f"[confirm required]: {resp['confirm']}")
     return int(resp.get("total_active", 0)) > 0
 
 
@@ -194,25 +193,24 @@ def choose_service(token: str) -> tuple[int, int]:
         data = requests.get(f"{API}/services", params={"api_token": token}, timeout=20).json()
         services = data.get("services", [])
         if services:
-            print("\nالخدمات المتاحة:")
+            print("\nServices:")
             for s in services:
                 sid = s.get("service_id") or s.get("id")
                 print(
                     f"  [{sid}] {s.get('name')} ({s.get('platform')}) "
-                    f"- السعر: {s.get('reward')} - الفاصل: {s.get('delay')}ث"
+                    f"- reward: {s.get('reward')} - delay: {s.get('delay')}s"
                 )
     except Exception:
         pass
 
-    raw_id = input("\nأدخل رقم الخدمة المطلوبة [الافتراضي 1]: ").strip()
+    raw_id = input("\nService ID [1]: ").strip()
     service_id = int(raw_id) if raw_id.isdigit() else 1
-    raw_interval = input("الفاصل بين الدورات بالثواني [الافتراضي 5]: ").strip()
+    raw_interval = input("Loop seconds [5]: ").strip()
     interval = max(3, int(raw_interval)) if raw_interval.isdigit() else 5
     return service_id, interval
 
 
 def execute_instagram_action(sess: requests.Session, url: str) -> bool:
-    # 1) Like post/reel
     media_match = re.search(r"instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)", url)
     if media_match:
         media_id = shortcode_to_media_id(media_match.group(1))
@@ -222,7 +220,6 @@ def execute_instagram_action(sess: requests.Session, url: str) -> bool:
         )
         return r.status_code == 200 and r.json().get("status") == "ok"
 
-    # 2) Follow user profile
     user_match = re.search(r"instagram\.com/([^/?#]+)", url)
     if user_match:
         target = user_match.group(1).strip().lstrip("@")
@@ -246,16 +243,16 @@ def execute_instagram_action(sess: requests.Session, url: str) -> bool:
 
 
 def main() -> None:
-    print("=== PR.social Termux Auto Bot (Zero-Dependency Mode) ===")
+    print("=== PR.social Auto Bot ===")
     token = ask_token()
     sessions = load_or_add_accounts()
     if not sessions:
-        print("لا توجد جلسات إنستغرام. أعد التشغيل وأضف حسابًا واحدًا على الأقل.")
+        print("No Instagram accounts saved.")
         return
 
     link_accounts_to_pr(token, list(sessions.keys()))
     service_id, poll_interval = choose_service(token)
-    print(f"\nبدأ البوت للخدمة #{service_id} كل {poll_interval} ثوانٍ...\n")
+    print(f"\nBot started! Service #{service_id}, every {poll_interval}s...\n")
 
     while True:
         try:
@@ -267,7 +264,7 @@ def main() -> None:
             )
             if resp.status_code == 429:
                 wait_s = int(resp.headers.get("Retry-After", 60))
-                print(f"[429] انتظار {wait_s} ثانية...")
+                print(f"[429] Waiting {wait_s}s...")
                 time.sleep(wait_s)
                 continue
 
@@ -275,15 +272,15 @@ def main() -> None:
             if "error" in batch:
                 err = batch["error"]
                 wait_s = int(batch.get("retry_after", 60))
-                print(f"[{err}] انتظار {wait_s} ثانية...")
+                print(f"[{err}] Waiting {wait_s}s...")
                 if err in {"api_token_invalid", "api_key_not_active", "account_not_confirmed"}:
-                    print("توقف البوت: تحقق من حالة المفتاح أو تأكيد الحسابات في PR.social.")
+                    print("Stopped: check your API key or account confirmation on pr.social.")
                     break
                 time.sleep(wait_s)
                 continue
 
             orders = batch.get("orders", [])
-            print(f"تم جلب {len(orders)} طلب...")
+            print(f"Fetched {len(orders)} orders...")
             done = []
             for o in orders:
                 acc = str(o.get("account", "")).lstrip("@").lower()
@@ -306,14 +303,14 @@ def main() -> None:
                     json={"reports": chunk},
                     timeout=20,
                 ).json()
-                print(f"تمت التسوية: {r.get('settled', 0)}/{len(chunk)}")
+                print(f"Settled: {r.get('settled', 0)}/{len(chunk)}")
 
             time.sleep(poll_interval)
         except KeyboardInterrupt:
-            print("\nتم إيقاف البوت.")
+            print("\nBot stopped.")
             break
         except Exception as exc:
-            print(f"خطأ اتصال: {exc}")
+            print(f"Network error: {exc}")
             time.sleep(10)
 
 
