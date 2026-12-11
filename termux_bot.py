@@ -1,8 +1,10 @@
+import base64
 import getpass
 import json
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 import requests
 
@@ -10,11 +12,15 @@ API = "https://api.pr.social/api/v1"
 SESSIONS_DIR = Path("sessions")
 SESSIONS_DIR.mkdir(exist_ok=True)
 
-IG_APP_ID = "936619743392459"
+IG_WEB_APP_ID = "936619743392459"
 SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-USER_AGENT = (
+WEB_UA = (
     "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+)
+ANDROID_UA = (
+    "Instagram 317.0.0.34.109 Android (33/13; 420dpi; 1080x2400; "
+    "Google/google; Pixel 7; panther; gs201; en_US; 562417150)"
 )
 
 
@@ -26,12 +32,25 @@ def shortcode_to_media_id(shortcode: str) -> str:
     return str(media_id)
 
 
+def extract_sessionid_from_auth_header(auth_header: str) -> str | None:
+    if not auth_header or "IGT:2:" not in auth_header:
+        return None
+    try:
+        b64_part = auth_header.split("IGT:2:", 1)[1].strip()
+        padded = b64_part + "=" * (-len(b64_part) % 4)
+        decoded = json.loads(base64.b64decode(padded).decode("utf-8"))
+        sid = str(decoded.get("sessionid", "")).strip()
+        return sid if len(sid) >= 20 else None
+    except Exception:
+        return None
+
+
 def make_ig_session(sessionid: str, csrftoken: str = "") -> requests.Session:
     s = requests.Session()
     s.headers.update(
         {
-            "User-Agent": USER_AGENT,
-            "X-IG-App-ID": IG_APP_ID,
+            "User-Agent": WEB_UA,
+            "X-IG-App-ID": IG_WEB_APP_ID,
             "X-Requested-With": "XMLHttpRequest",
             "Referer": "https://www.instagram.com/",
             "Origin": "https://www.instagram.com",
@@ -54,44 +73,89 @@ def make_ig_session(sessionid: str, csrftoken: str = "") -> requests.Session:
 
 
 def login_with_password(username: str, password: str) -> tuple[str, str] | None:
+    clean_user = username.strip().lstrip("@").lower()
     s = requests.Session()
+    guid = str(uuid.uuid4())
+    phone_id = str(uuid.uuid4())
+    adid = str(uuid.uuid4())
+    device_id = f"android-{uuid.uuid4().hex[:16]}"
+
     s.headers.update(
         {
-            "User-Agent": USER_AGENT,
-            "X-IG-App-ID": IG_APP_ID,
-            "X-Requested-With": "XMLHttpRequest",
-            "Referer": "https://www.instagram.com/accounts/login/",
-            "Origin": "https://www.instagram.com",
+            "User-Agent": ANDROID_UA,
+            "X-IG-App-ID": "567067343352427",
+            "X-IG-Connection-Type": "WIFI",
+            "X-IG-Capabilities": "3brTv10=",
+            "Accept-Language": "en-US",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         }
     )
-    home = s.get("https://www.instagram.com/accounts/login/", timeout=15)
-    csrf = s.cookies.get("csrftoken") or ""
-    if not csrf:
-        m = re.search(r'"csrf_token":"([^"]+)"', home.text)
-        csrf = m.group(1) if m else ""
-    s.headers["X-CSRFToken"] = csrf
 
+    try:
+        s.get("https://i.instagram.com/api/v1/si/fetch_headers/?challenge_type=signup", timeout=15)
+    except Exception:
+        pass
+
+    csrf = s.cookies.get("csrftoken") or "missing"
     ts = int(time.time())
+    payload = {
+        "jazoest": "22452",
+        "country_codes": '[{"country_code":"1","source":["default"]}]',
+        "phone_id": phone_id,
+        "enc_password": f"#PWD_INSTAGRAM:0:{ts}:{password}",
+        "username": clean_user,
+        "adid": adid,
+        "guid": guid,
+        "device_id": device_id,
+        "google_tokens": "[]",
+        "login_attempt_count": "0",
+    }
+
     resp = s.post(
-        "https://www.instagram.com/api/v1/web/accounts/login/ajax/",
-        data={
-            "username": username,
-            "enc_password": f"#PWD_INSTAGRAM_BROWSER:0:{ts}:{password}",
-            "queryParams": "{}",
-            "optIntoOneTap": "false",
-        },
+        "https://i.instagram.com/api/v1/accounts/login/",
+        data={"signed_body": f"SIGNATURE.{json.dumps(payload)}"},
         timeout=20,
     )
     try:
         data = resp.json()
     except Exception:
-        print("Instagram login failed: invalid response.")
+        print(f"Instagram login failed (HTTP {resp.status_code}).")
         return None
 
-    if data.get("authenticated") and s.cookies.get("sessionid"):
-        return s.cookies.get("sessionid", ""), s.cookies.get("csrftoken", csrf)
+    if data.get("two_factor_required"):
+        two_info = data.get("two_factor_info", {})
+        tf_identifier = two_info.get("two_factor_identifier", "")
+        code = input("Enter Instagram 2FA code: ").strip()
+        tf_payload = {
+            "verification_code": code,
+            "two_factor_identifier": tf_identifier,
+            "username": clean_user,
+            "device_id": device_id,
+            "guid": guid,
+            "verification_method": "1" if two_info.get("sms_two_factor_on") else "3",
+        }
+        resp = s.post(
+            "https://i.instagram.com/api/v1/accounts/two_factor_login/",
+            data={"signed_body": f"SIGNATURE.{json.dumps(tf_payload)}"},
+            timeout=20,
+        )
+        try:
+            data = resp.json()
+        except Exception:
+            print("2FA login failed.")
+            return None
 
-    print(f"Instagram login failed: {data.get('message') or data}")
+    sid = (
+        s.cookies.get("sessionid")
+        or extract_sessionid_from_auth_header(resp.headers.get("ig-set-authorization", ""))
+    )
+    if data.get("logged_in_user") and sid:
+        return sid, s.cookies.get("csrftoken", csrf)
+
+    err_msg = data.get("message") or data.get("error_type") or str(data)
+    print(f"Instagram login failed: {err_msg}")
+    if "challenge" in str(data).lower():
+        print("Open Instagram app, approve 'This Was Me', and try again.")
     return None
 
 
@@ -108,20 +172,23 @@ def ask_token() -> str:
 
 def load_or_add_accounts() -> dict[str, requests.Session]:
     sessions: dict[str, requests.Session] = {}
-    existing = sorted(SESSIONS_DIR.glob("*.json"))
-    if existing:
-        print(f"\nFound {len(existing)} saved account(s):")
-        for f in existing:
-            try:
-                saved = json.loads(f.read_text(encoding="utf-8"))
-                uname = str(saved.get("username") or f.stem).lstrip("@").lower()
-                sid = str(saved.get("sessionid", "")).strip()
-                csrf = str(saved.get("csrftoken", "")).strip()
-                if len(sid) >= 20:
-                    sessions[uname] = make_ig_session(sid, csrf)
-                    print(f"  - @{uname} (ready)")
-            except Exception as exc:
-                print(f"  - {f.name} (error: {exc})")
+    for f in sorted(SESSIONS_DIR.glob("*.json")):
+        try:
+            saved = json.loads(f.read_text(encoding="utf-8"))
+            uname = str(saved.get("username") or f.stem).lstrip("@").lower()
+            sid = str(saved.get("sessionid", "")).strip()
+            csrf = str(saved.get("csrftoken", "")).strip()
+            if len(sid) >= 20:
+                sessions[uname] = make_ig_session(sid, csrf)
+            else:
+                f.unlink(missing_ok=True)
+        except Exception:
+            f.unlink(missing_ok=True)
+
+    if sessions:
+        print(f"\nFound {len(sessions)} saved account(s):")
+        for uname in sessions:
+            print(f"  - @{uname} (ready)")
 
     add_more = "y" if not sessions else input("\nAdd another Instagram account? (y/n): ").strip().lower()
     while add_more == "y":
@@ -159,7 +226,7 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
                 encoding="utf-8",
             )
             sessions[username.lower()] = sess
-            print(f"Saved @{username} session!")
+            print(f"Saved @{username.lower()} session!")
 
         add_more = input("Add another account? (y/n): ").strip().lower()
 
