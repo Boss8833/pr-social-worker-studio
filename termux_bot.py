@@ -60,16 +60,43 @@ def make_ig_session(sessionid: str, csrftoken: str = "") -> requests.Session:
     if csrftoken:
         s.cookies.set("csrftoken", csrftoken, domain=".instagram.com")
     else:
-        r = s.get("https://www.instagram.com/", timeout=15)
-        token = s.cookies.get("csrftoken") or ""
-        if not token:
-            m = re.search(r'"csrf_token":"([^"]+)"', r.text)
-            token = m.group(1) if m else ""
-        if token:
-            s.cookies.set("csrftoken", token, domain=".instagram.com")
+        try:
+            r = s.get("https://www.instagram.com/", timeout=15)
+            token = s.cookies.get("csrftoken") or ""
+            if not token:
+                m = re.search(r'"csrf_token":"([^"]+)"', r.text)
+                token = m.group(1) if m else ""
+            if token:
+                s.cookies.set("csrftoken", token, domain=".instagram.com")
+        except Exception:
+            pass
     csrf = s.cookies.get("csrftoken") or csrftoken or "missing"
     s.headers["X-CSRFToken"] = csrf
     return s
+
+
+def resolve_username_from_session(sess: requests.Session) -> str | None:
+    try:
+        r = sess.get(
+            "https://www.instagram.com/api/v1/accounts/edit/web_form_data/",
+            timeout=15,
+        )
+        if r.status_code == 200:
+            uname = r.json().get("form_data", {}).get("username")
+            if isinstance(uname, str) and uname.strip():
+                return uname.strip().lstrip("@").lower()
+    except Exception:
+        pass
+
+    try:
+        r2 = sess.get("https://www.instagram.com/accounts/edit/", timeout=15)
+        m = re.search(r'"username":"([A-Za-z0-9._]+)"', r2.text)
+        if m:
+            return m.group(1).strip().lower()
+    except Exception:
+        pass
+
+    return None
 
 
 def login_with_password(username: str, password: str) -> tuple[str, str, str] | None:
@@ -156,8 +183,6 @@ def login_with_password(username: str, password: str) -> tuple[str, str, str] | 
 
     err_msg = data.get("message") or data.get("error_type") or str(data)
     print(f"Instagram login failed: {err_msg}")
-    if "challenge" in str(data).lower():
-        print("Open Instagram app, approve 'This Was Me', and try again.")
     return None
 
 
@@ -180,7 +205,7 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
             uname = str(saved.get("username") or f.stem).lstrip("@").lower()
             sid = str(saved.get("sessionid", "")).strip()
             csrf = str(saved.get("csrftoken", "")).strip()
-            if len(sid) >= 20:
+            if len(sid) >= 20 and "@" not in uname:
                 sessions[uname] = make_ig_session(sid, csrf)
             else:
                 f.unlink(missing_ok=True)
@@ -192,38 +217,47 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
         for uname in sessions:
             print(f"  - @{uname} (ready)")
 
-    add_more = "y" if not sessions else input("\nAdd another Instagram account? (y/n): ").strip().lower()
+    add_more = "y" if not sessions else input("\nAdd another account? (y/N): ").strip().lower()
     while add_more == "y":
-        username = input("Instagram Username (no @): ").strip().lstrip("@")
-        if not username:
-            break
-
-        pwd = getpass.getpass("Instagram Password (or press Enter to paste sessionid): ")
+        sid = input("Paste Instagram sessionid cookie (or press Enter to login with password): ").strip()
         creds: tuple[str, str, str] | None = None
-        if pwd.strip():
-            creds = login_with_password(username, pwd.strip())
 
-        if not creds:
-            sid = input("Paste Instagram sessionid cookie (or press Enter to skip): ").strip()
-            if sid:
-                if len(sid) < 20:
-                    print("Invalid sessionid (too short). Not saved.")
+        if sid:
+            if len(sid) < 20:
+                print("Invalid sessionid (too short).")
+            else:
+                sess = make_ig_session(sid)
+                detected = resolve_username_from_session(sess)
+                if detected:
+                    print(f"Detected Instagram account: @{detected}")
+                    creds = (sid, sess.cookies.get("csrftoken", ""), detected)
                 else:
-                    real_uname = username.lower()
-                    if "@" in real_uname:
-                        real_uname = input("Enter Instagram @username for PR.social (not email): ").strip().lstrip("@").lower()
-                    if real_uname:
-                        creds = (sid, "", real_uname)
+                    while True:
+                        manual_u = input("Enter your Instagram username (ONLY username, no @gmail.com): ").strip().lstrip("@").lower()
+                        if not manual_u:
+                            break
+                        if "@" in manual_u:
+                            print("Please enter your Instagram @username, NOT an email address!")
+                            continue
+                        creds = (sid, sess.cookies.get("csrftoken", ""), manual_u)
+                        break
+        else:
+            username = input("Instagram Username (no @): ").strip().lstrip("@")
+            if not username:
+                break
+            pwd = getpass.getpass("Instagram Password: ")
+            if pwd.strip():
+                creds = login_with_password(username, pwd.strip())
 
         if creds:
-            sid, csrf_val, real_uname = creds
-            sess = make_ig_session(sid, csrf_val)
+            sid_val, csrf_val, real_uname = creds
+            sess = make_ig_session(sid_val, csrf_val)
             out_file = SESSIONS_DIR / f"{real_uname}.json"
             out_file.write_text(
                 json.dumps(
                     {
                         "username": real_uname,
-                        "sessionid": sid,
+                        "sessionid": sid_val,
                         "csrftoken": sess.cookies.get("csrftoken", csrf_val),
                     },
                     ensure_ascii=False,
@@ -234,7 +268,7 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
             sessions[real_uname] = sess
             print(f"Saved @{real_uname} session!")
 
-        add_more = input("Add another account? (y/n): ").strip().lower()
+        add_more = input("Add another account? (y/N): ").strip().lower()
 
     return sessions
 
@@ -260,6 +294,8 @@ def link_accounts_to_pr(token: str, usernames: list[str]) -> bool:
         print(f"[on_site] Already used on pr.social website (cannot use in API): {resp['on_site']}")
     if resp.get("taken"):
         print(f"[taken] Used by another API key: {resp['taken']}")
+    if resp.get("invalid"):
+        print(f"[invalid] Invalid username(s): {resp['invalid']}")
     if resp.get("confirm"):
         print(f"[confirm required]: {resp['confirm']}")
     return int(resp.get("total_active", 0)) > 0
