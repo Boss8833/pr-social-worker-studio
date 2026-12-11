@@ -117,7 +117,7 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
                 uname = str(saved.get("username") or f.stem).lstrip("@").lower()
                 sid = str(saved.get("sessionid", "")).strip()
                 csrf = str(saved.get("csrftoken", "")).strip()
-                if sid:
+                if len(sid) >= 20:
                     sessions[uname] = make_ig_session(sid, csrf)
                     print(f"  - @{uname} (ready)")
             except Exception as exc:
@@ -135,9 +135,13 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
             creds = login_with_password(username, pwd.strip())
 
         if not creds:
-            sid = input("Paste Instagram sessionid cookie: ").strip()
+            sid = input("Paste Instagram sessionid cookie (or press Enter to skip): ").strip()
             if sid:
-                creds = (sid, "")
+                if len(sid) < 20:
+                    print("Invalid sessionid (too short). Not saved.")
+                    sid = ""
+                else:
+                    creds = (sid, "")
 
         if creds:
             sess = make_ig_session(creds[0], creds[1])
