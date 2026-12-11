@@ -13,7 +13,7 @@ const INITIAL_WORKER: WorkerState = {
   status: "idle",
   serviceId: 1,
   count: 200,
-  pollIntervalSeconds: 15,
+  pollIntervalSeconds: 5,
   executorWebhookUrl: null,
   nextPollAt: null,
   lastError: null,
@@ -264,7 +264,7 @@ export default function App() {
             void handleStartWorker({
               serviceId: selectedServiceId,
               count: worker.count || 200,
-              pollIntervalSeconds: worker.pollIntervalSeconds || 15,
+              pollIntervalSeconds: worker.pollIntervalSeconds || 5,
               executorWebhookUrl: worker.executorWebhookUrl ?? "",
             })
           }

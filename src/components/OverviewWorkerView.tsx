@@ -64,7 +64,7 @@ export function OverviewWorkerView({
   onClearCompleted,
 }: OverviewWorkerViewProps) {
   const [batchCount, setBatchCount] = useState<number>(worker.count || 200);
-  const [pollInterval, setPollInterval] = useState<number>(worker.pollIntervalSeconds || 15);
+  const [pollInterval, setPollInterval] = useState<number>(worker.pollIntervalSeconds || 5);
   const [webhookUrl, setWebhookUrl] = useState<string>(worker.executorWebhookUrl ?? "");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -352,7 +352,7 @@ export function OverviewWorkerView({
               max={3600}
               value={pollInterval}
               disabled={isRunning}
-              onChange={(e) => setPollInterval(Math.max(3, Number(e.target.value) || 15))}
+              onChange={(e) => setPollInterval(Math.max(3, Number(e.target.value) || 5))}
               className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#F95721] disabled:bg-[#F7F8FA]"
               dir="ltr"
             />

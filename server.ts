@@ -60,7 +60,7 @@ const workerState: WorkerState = {
   status: "idle",
   serviceId: 1,
   count: 200,
-  pollIntervalSeconds: 15,
+  pollIntervalSeconds: 5,
   executorWebhookUrl: null,
   nextPollAt: null,
   lastError: null,
@@ -803,7 +803,7 @@ async function startServer(): Promise<void> {
     }
     const serviceId = Number(req.body?.serviceId);
     const count = Math.min(200, Math.max(1, Number(req.body?.count ?? 200)));
-    const pollIntervalSeconds = Math.min(3600, Math.max(3, Number(req.body?.pollIntervalSeconds ?? 15)));
+    const pollIntervalSeconds = Math.min(3600, Math.max(3, Number(req.body?.pollIntervalSeconds ?? 5)));
     if (!Number.isInteger(serviceId) || serviceId <= 0) {
       res.status(400).json({ error: "service_id_invalid", message: "يرجى إدخال معرف خدمة صحيح." });
       return;
