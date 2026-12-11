@@ -19,8 +19,8 @@ WEB_UA = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 )
 ANDROID_UA = (
-    "Instagram 317.0.0.34.109 Android (33/13; 420dpi; 1080x2400; "
-    "Google/google; Pixel 7; panther; gs201; en_US; 562417150)"
+    "Instagram 412.0.0.51.108 Android (34/14; 420dpi; 1080x2400; "
+    "Google/google; Pixel 8; shiba; zuma; en_US; 849102341)"
 )
 
 
@@ -72,7 +72,7 @@ def make_ig_session(sessionid: str, csrftoken: str = "") -> requests.Session:
     return s
 
 
-def login_with_password(username: str, password: str) -> tuple[str, str] | None:
+def login_with_password(username: str, password: str) -> tuple[str, str, str] | None:
     clean_user = username.strip().lstrip("@").lower()
     s = requests.Session()
     guid = str(uuid.uuid4())
@@ -149,8 +149,10 @@ def login_with_password(username: str, password: str) -> tuple[str, str] | None:
         s.cookies.get("sessionid")
         or extract_sessionid_from_auth_header(resp.headers.get("ig-set-authorization", ""))
     )
-    if data.get("logged_in_user") and sid:
-        return sid, s.cookies.get("csrftoken", csrf)
+    logged_user = data.get("logged_in_user")
+    if isinstance(logged_user, dict) and sid:
+        real_username = str(logged_user.get("username") or clean_user).lstrip("@").lower()
+        return sid, s.cookies.get("csrftoken", csrf), real_username
 
     err_msg = data.get("message") or data.get("error_type") or str(data)
     print(f"Instagram login failed: {err_msg}")
@@ -197,7 +199,7 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
             break
 
         pwd = getpass.getpass("Instagram Password (or press Enter to paste sessionid): ")
-        creds: tuple[str, str] | None = None
+        creds: tuple[str, str, str] | None = None
         if pwd.strip():
             creds = login_with_password(username, pwd.strip())
 
@@ -206,27 +208,31 @@ def load_or_add_accounts() -> dict[str, requests.Session]:
             if sid:
                 if len(sid) < 20:
                     print("Invalid sessionid (too short). Not saved.")
-                    sid = ""
                 else:
-                    creds = (sid, "")
+                    real_uname = username.lower()
+                    if "@" in real_uname:
+                        real_uname = input("Enter Instagram @username for PR.social (not email): ").strip().lstrip("@").lower()
+                    if real_uname:
+                        creds = (sid, "", real_uname)
 
         if creds:
-            sess = make_ig_session(creds[0], creds[1])
-            out_file = SESSIONS_DIR / f"{username.lower()}.json"
+            sid, csrf_val, real_uname = creds
+            sess = make_ig_session(sid, csrf_val)
+            out_file = SESSIONS_DIR / f"{real_uname}.json"
             out_file.write_text(
                 json.dumps(
                     {
-                        "username": username.lower(),
-                        "sessionid": creds[0],
-                        "csrftoken": sess.cookies.get("csrftoken", creds[1]),
+                        "username": real_uname,
+                        "sessionid": sid,
+                        "csrftoken": sess.cookies.get("csrftoken", csrf_val),
                     },
                     ensure_ascii=False,
                     indent=2,
                 ),
                 encoding="utf-8",
             )
-            sessions[username.lower()] = sess
-            print(f"Saved @{username.lower()} session!")
+            sessions[real_uname] = sess
+            print(f"Saved @{real_uname} session!")
 
         add_more = input("Add another account? (y/n): ").strip().lower()
 
