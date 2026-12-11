@@ -120,6 +120,27 @@ function pruneExpiredQueue(): void {
   }
 }
 
+function mergeQueuedOrders(incoming: QueuedOrder[]): number {
+  const existingKeys = new Set(
+    workerState.queue.map((q) => `${q.order_id}:${q.account}`)
+  );
+  const map = new Map<string, QueuedOrder>();
+  for (const item of incoming) {
+    map.set(`${item.order_id}:${item.account}`, item);
+  }
+  const incomingKeys = new Set(map.keys());
+  const remaining = workerState.queue.filter(
+    (q) => !incomingKeys.has(`${q.order_id}:${q.account}`)
+  );
+  workerState.queue = [...Array.from(map.values()), ...remaining].slice(0, 500);
+
+  let addedNew = 0;
+  for (const key of incomingKeys) {
+    if (!existingKeys.has(key)) addedNew += 1;
+  }
+  return addedNew;
+}
+
 function isPrivateOrBlockedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (
@@ -349,7 +370,7 @@ async function runWorkerIteration(): Promise<void> {
         status: "pending",
       }));
 
-      workerState.queue = [...queuedBatch, ...workerState.queue].slice(0, 500);
+      mergeQueuedOrders(queuedBatch);
       addLog(
         "success",
         "orders_fetched",
@@ -660,7 +681,7 @@ async function startServer(): Promise<void> {
           expiresAt,
           status: "pending",
         }));
-        workerState.queue = [...queued, ...workerState.queue].slice(0, 500);
+        mergeQueuedOrders(queued);
         addLog("success", "manual_batch_fetch", `تم جلب ${orders.length} طلب يدويًا للخدمة #${serviceId}.`);
       }
       res.status(result.httpStatus).json(result.data);

@@ -460,15 +460,16 @@ export function OverviewWorkerView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5E7EB] text-xs">
-                  {worker.queue.slice(0, 60).map((order) => {
+                  {worker.queue.slice(0, 60).map((order, idx) => {
                     const key = `${order.order_id}:${order.account}`;
+                    const rowKey = `${key}:${order.fetchedAt}:${idx}`;
                     const secLeft = Math.max(0, Math.floor((order.expiresAt - nowMs) / 1000));
                     const minStr = String(Math.floor(secLeft / 60)).padStart(2, "0");
                     const secStr = String(secLeft % 60).padStart(2, "0");
                     const safeHref = safeExternalHref(order.url);
 
                     return (
-                      <tr key={key} className="hover:bg-[#F9FAFB]">
+                      <tr key={rowKey} className="hover:bg-[#F9FAFB]">
                         <td className="py-2.5 px-3">
                           {order.status === "pending" && (
                             <input
