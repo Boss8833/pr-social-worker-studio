@@ -310,3 +310,83 @@ async function runWorker() {
 runWorker();
 `;
 }
+
+export function buildWebhookExecutorCode(): string {
+  return `"""
+منفّذ Webhook خارجي جاهز للربط مع PR.social Worker Studio
+--------------------------------------------------------
+التثبيت:
+  pip install flask instagrapi
+
+تسجيل جلسة حساب إنستغرام مرة واحدة (يحفظ الجلسة في sessions/<username>.json):
+  python -c "from instagrapi import Client; c=Client(); c.login('USERNAME','PASSWORD'); c.dump_settings('sessions/USERNAME.json')"
+
+التشغيل:
+  python webhook_executor.py
+
+للحصول على رابط HTTPS عام تلصقه في حقل «رابط المنفذ الخارجي Webhook»:
+  cloudflared tunnel --url http://localhost:8000
+"""
+import os
+import re
+from pathlib import Path
+from flask import Flask, request, jsonify
+from instagrapi import Client
+
+app = Flask(__name__)
+SESSIONS_DIR = Path("sessions")
+SESSIONS_DIR.mkdir(exist_ok=True)
+CLIENTS: dict[str, Client] = {}
+
+def get_client(account: str) -> Client | None:
+    clean = account.lstrip("@").strip()
+    if clean in CLIENTS:
+        return CLIENTS[clean]
+    session_file = SESSIONS_DIR / f"{clean}.json"
+    if not session_file.exists():
+        print(f"[SKIP] Missing session file: {session_file}")
+        return None
+    cl = Client()
+    cl.load_settings(str(session_file))
+    CLIENTS[clean] = cl
+    return cl
+
+def perform_instagram_action(cl: Client, url: str) -> bool:
+    # يدعم المتابعة (بروفايل) أو الإعجاب (منشور / ريلز)
+    if "/p/" in url or "/reel/" in url or "/tv/" in url:
+        media_pk = cl.media_pk_from_url(url)
+        return bool(cl.media_like(media_pk))
+    match = re.search(r"instagram\\.com/([^/?#]+)", url)
+    if match:
+        target_username = match.group(1)
+        user_id = cl.user_id_from_username(target_username)
+        return bool(cl.user_follow(user_id))
+    return False
+
+@app.post("/run")
+def run_batch():
+    payload = request.get_json(silent=True) or {}
+    orders = payload.get("orders", [])
+    completed = []
+
+    for order in orders:
+        order_id = order.get("order_id")
+        account = order.get("account", "")
+        url = order.get("url", "")
+        cl = get_client(account)
+        if not cl:
+            continue
+        try:
+            if perform_instagram_action(cl, url):
+                completed.append({"order_id": order_id, "account": account})
+        except Exception as exc:
+            print(f"[ERR] order={order_id} account={account}: {exc}")
+
+    return jsonify({"completed": completed})
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8000"))
+    app.run(host="0.0.0.0", port=port)
+`;
+}
+

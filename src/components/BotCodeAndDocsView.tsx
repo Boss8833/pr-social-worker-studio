@@ -7,6 +7,7 @@ import {
   ANTI_BAN_RULES,
   buildPythonBotCode,
   buildNodeBotCode,
+  buildWebhookExecutorCode,
 } from "../data/docsReference";
 
 interface BotCodeAndDocsViewProps {
@@ -14,7 +15,7 @@ interface BotCodeAndDocsViewProps {
 }
 
 export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps) {
-  const [lang, setLang] = useState<"python" | "node">("python");
+  const [lang, setLang] = useState<"python" | "node" | "webhook">("python");
   const [serviceId, setServiceId] = useState<number>(defaultServiceId);
   const [platform, setPlatform] = useState<string>("instagram");
   const [batchCount, setBatchCount] = useState<number>(200);
@@ -24,7 +25,9 @@ export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps
   const code =
     lang === "python"
       ? buildPythonBotCode(serviceId, platform, batchCount)
-      : buildNodeBotCode(serviceId, platform, batchCount);
+      : lang === "node"
+      ? buildNodeBotCode(serviceId, platform, batchCount)
+      : buildWebhookExecutorCode();
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(code);
@@ -33,12 +36,16 @@ export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps
   };
 
   const handleDownload = () => {
-    const ext = lang === "python" ? "py" : "mjs";
+    const ext = lang === "node" ? "mjs" : "py";
+    const filename =
+      lang === "webhook"
+        ? "webhook_executor.py"
+        : `prsocial_worker_${serviceId}.${ext}`;
     const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `prsocial_worker_${serviceId}.${ext}`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -53,18 +60,18 @@ export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps
       <section className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-[#141414]">مولّد كود البوت الجاهز (Python / Node.js)</h2>
+            <h2 className="text-base font-bold text-[#141414]">مولّد كود البوت والمنفّذ الخارجي</h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              يقرأ المفتاح بأمان من متغير البيئة <code className="font-mono" dir="ltr">PR_SOCIAL_API_TOKEN</code> ويدعم تقارير 500 طلب ومعالجة <code className="font-mono" dir="ltr">empty</code> و <code className="font-mono" dir="ltr">flood</code>.
+              اختر البوت المستقل (Python / Node.js) أو <code className="font-mono" dir="ltr">Webhook Executor</code> لتنفيذ طلبات إنستغرام تلقائيًا وربطه بهذا التطبيق.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1 p-1 bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg">
               <button
                 type="button"
                 onClick={() => setLang("python")}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   lang === "python" ? "bg-[#141414] text-white" : "text-[#4B5563]"
                 }`}
               >
@@ -73,18 +80,27 @@ export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps
               <button
                 type="button"
                 onClick={() => setLang("node")}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   lang === "node" ? "bg-[#141414] text-white" : "text-[#4B5563]"
                 }`}
               >
                 Node.js
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang("webhook")}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  lang === "webhook" ? "bg-[#141414] text-white" : "text-[#4B5563]"
+                }`}
+              >
+                Webhook Executor
               </button>
             </div>
 
             <button
               type="button"
               onClick={handleCopy}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141414] bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg hover:bg-[#EFEFEF]"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141414] bg-[#F7F8FA] border border-[#E5E7EB] rounded-lg hover:bg-[#EFEFEF] whitespace-nowrap"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? "تم النسخ" : "نسخ"}</span>
@@ -93,7 +109,7 @@ export function BotCodeAndDocsView({ defaultServiceId }: BotCodeAndDocsViewProps
             <button
               type="button"
               onClick={handleDownload}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#F95721] rounded-lg hover:bg-[#E04815]"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#F95721] rounded-lg hover:bg-[#E04815] whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>تنزيل الملف</span>
