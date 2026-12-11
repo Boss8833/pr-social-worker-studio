@@ -382,7 +382,16 @@ export function OverviewWorkerView({
                 : "bg-[#D97706]/5 border-[#D97706]/25 text-[#92400E]"
             }`}
           >
-            {actionMessage ? actionMessage.text : worker.lastError}
+            <div>{actionMessage ? actionMessage.text : worker.lastError}</div>
+            {!actionMessage &&
+              worker.lastError?.includes("api_key_not_active") &&
+              session.source === "env" && (
+                <div className="mt-1 text-[#78350F]">
+                  ملاحظة: هذا المفتاح محمّل من متغير البيئة{" "}
+                  <code className="font-mono" dir="ltr">PR_SOCIAL_API_TOKEN</code>{" "}
+                  (في Secrets). حدّثه من إعدادات Secrets بالأعلى أو استخدم «تغيير المفتاح».
+                </div>
+              )}
           </div>
         )}
       </section>

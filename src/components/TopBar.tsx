@@ -44,6 +44,9 @@ export function TopBar({
             <span className="font-mono tabular-nums text-[#141414]" dir="ltr">
               {session.maskedToken}
             </span>
+            <span className="text-[#6B7280]">
+              ({session.source === "env" ? "من Secrets" : "جلسة مؤقتة"})
+            </span>
             <span aria-hidden="true">·</span>
             <button
               type="button"
