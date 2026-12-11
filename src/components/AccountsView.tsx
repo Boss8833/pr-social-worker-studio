@@ -90,11 +90,41 @@ export function AccountsView({ session }: AccountsViewProps) {
           text: String(json.message ?? json.error ?? "فشل ربط الحسابات"),
         });
       } else {
+        const added = Number(json.added ?? 0);
+        const reactivated = Number(json.reactivated ?? 0);
+        const alreadyYours = Number(json.already_yours ?? 0);
+        const totalActive = Number(json.total_active ?? 0);
+        const onSite = Array.isArray(json.on_site) ? (json.on_site as string[]) : [];
+        const taken = Array.isArray(json.taken) ? (json.taken as string[]) : [];
+        const invalid = Array.isArray(json.invalid) ? (json.invalid as string[]) : [];
+        const limitReached = Array.isArray(json.limit_reached) ? (json.limit_reached as string[]) : [];
+        const confirm = Array.isArray(json.confirm) ? (json.confirm as unknown[]) : [];
+
+        const parts: string[] = [];
+        if (added > 0) parts.push(`تمت إضافة: ${added}`);
+        if (reactivated > 0) parts.push(`أُعيد تفعيله: ${reactivated}`);
+        if (alreadyYours > 0) parts.push(`مرتبط مسبقًا بك: ${alreadyYours}`);
+        if (onSite.length > 0)
+          parts.push(`مستخدم على الموقع الرئيسي ولا يضاف للـ API (on_site): ${onSite.join(", ")}`);
+        if (taken.length > 0) parts.push(`مرتبط بمفتاح آخر (taken): ${taken.join(", ")}`);
+        if (invalid.length > 0) parts.push(`غير صالح (invalid): ${invalid.join(", ")}`);
+        if (limitReached.length > 0) parts.push(`تجاوز الحد الأقصى: ${limitReached.join(", ")}`);
+        if (confirm.length > 0) parts.push(`ينتظر التأكيد (confirm): ${confirm.length}`);
+        parts.push(`إجمالي النشط: ${totalActive}`);
+
+        const hasWarnings =
+          added === 0 &&
+          reactivated === 0 &&
+          alreadyYours === 0 &&
+          (onSite.length > 0 || taken.length > 0 || invalid.length > 0 || limitReached.length > 0);
+
         setBulkFeedback({
-          type: "ok",
-          text: `تم إرسال ${parsedUsernames.length} حساب بنجاح لـ ${bulkPlatform}.`,
+          type: hasWarnings ? "err" : "ok",
+          text: parts.join(" · "),
         });
-        setBulkInput("");
+        if (!hasWarnings) {
+          setBulkInput("");
+        }
         await loadAccounts();
       }
     } catch (err) {
