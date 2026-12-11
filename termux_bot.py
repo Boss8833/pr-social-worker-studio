@@ -301,26 +301,35 @@ def link_accounts_to_pr(token: str, usernames: list[str]) -> bool:
     return int(resp.get("total_active", 0)) > 0
 
 
-def choose_service(token: str) -> tuple[int, int]:
+def choose_service(token: str) -> tuple[int, int, int]:
+    valid_ids: dict[int, int] = {}
     try:
         data = requests.get(f"{API}/services", params={"api_token": token}, timeout=20).json()
         services = data.get("services", [])
         if services:
             print("\nServices:")
             for s in services:
-                sid = s.get("service_id") or s.get("id")
+                sid = int(s.get("service_id") or s.get("id"))
+                dly = int(s.get("delay") or 15)
+                valid_ids[sid] = dly
                 print(
                     f"  [{sid}] {s.get('name')} ({s.get('platform')}) "
-                    f"- reward: {s.get('reward')} - delay: {s.get('delay')}s"
+                    f"- reward: {s.get('reward')} - delay: {dly}s"
                 )
     except Exception:
         pass
 
-    raw_id = input("\nService ID [1]: ").strip()
-    service_id = int(raw_id) if raw_id.isdigit() else 1
+    while True:
+        raw_id = input("\nService ID [1]: ").strip()
+        service_id = int(raw_id) if raw_id.isdigit() else 1
+        if not valid_ids or service_id in valid_ids:
+            break
+        print(f"Service ID #{service_id} is not available. Choose one of: {list(valid_ids.keys())}")
+
     raw_interval = input("Loop seconds [5]: ").strip()
     interval = max(3, int(raw_interval)) if raw_interval.isdigit() else 5
-    return service_id, interval
+    action_delay = valid_ids.get(service_id, 15)
+    return service_id, interval, action_delay
 
 
 def execute_instagram_action(sess: requests.Session, url: str) -> bool:
@@ -364,8 +373,9 @@ def main() -> None:
         return
 
     link_accounts_to_pr(token, list(sessions.keys()))
-    service_id, poll_interval = choose_service(token)
-    print(f"\nBot started! Service #{service_id}, every {poll_interval}s...\n")
+    service_id, poll_interval, action_delay = choose_service(token)
+    last_action_by_acc: dict[str, float] = {}
+    print(f"\nBot started! Service #{service_id}, poll every {poll_interval}s (action delay {action_delay}s)...\n")
 
     while True:
         try:
@@ -386,8 +396,14 @@ def main() -> None:
                 err = batch["error"]
                 wait_s = int(batch.get("retry_after", 60))
                 print(f"[{err}] Waiting {wait_s}s...")
-                if err in {"api_token_invalid", "api_key_not_active", "account_not_confirmed"}:
-                    print("Stopped: check your API key or account confirmation on pr.social.")
+                if err in {
+                    "api_token_invalid",
+                    "api_key_not_active",
+                    "account_not_confirmed",
+                    "platform_not_allowed",
+                    "service_id_invalid",
+                }:
+                    print("Stopped: check your Service ID, API key, or account confirmation on pr.social.")
                     break
                 time.sleep(wait_s)
                 continue
@@ -400,8 +416,12 @@ def main() -> None:
                 sess = sessions.get(acc)
                 if not sess:
                     continue
+                elapsed = time.time() - last_action_by_acc.get(acc, 0.0)
+                if elapsed < action_delay:
+                    time.sleep(action_delay - elapsed)
                 try:
                     ok = execute_instagram_action(sess, str(o.get("url", "")))
+                    last_action_by_acc[acc] = time.time()
                     if ok:
                         done.append({"order_id": o["order_id"], "account": o["account"]})
                         print(f"  [OK] #{o['order_id']} -> {o['url']}")
