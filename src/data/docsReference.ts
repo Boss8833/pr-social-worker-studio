@@ -313,80 +313,94 @@ runWorker();
 
 export function buildWebhookExecutorCode(): string {
   return `"""
-منفّذ Webhook خارجي جاهز للربط مع PR.social Worker Studio
---------------------------------------------------------
-التثبيت:
-  pip install flask instagrapi
-
-تسجيل جلسة حساب إنستغرام مرة واحدة (يحفظ الجلسة في sessions/<username>.json):
-  python -c "from instagrapi import Client; c=Client(); c.login('USERNAME','PASSWORD'); c.dump_settings('sessions/USERNAME.json')"
-
+منفّذ Webhook خارجي بدون مكتبات ثقيلة للربط مع PR.social Worker Studio
+----------------------------------------------------------------------
+يعتمد فقط على مكتبة requests وملفات الجلسات في مجلد sessions/
 التشغيل:
-  python webhook_executor.py
+  python webhook_server.py
 
-للحصول على رابط HTTPS عام تلصقه في حقل «رابط المنفذ الخارجي Webhook»:
+للحصول على رابط HTTPS عام تلصقه في «رابط المنفذ الخارجي Webhook»:
+  pkg install -y cloudflared
   cloudflared tunnel --url http://localhost:8000
+ثم أضف /run في نهاية الرابط، مثال:
+  https://xxxx.trycloudflare.com/run
 """
+import json
 import os
 import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from flask import Flask, request, jsonify
-from instagrapi import Client
+import requests
 
-app = Flask(__name__)
 SESSIONS_DIR = Path("sessions")
 SESSIONS_DIR.mkdir(exist_ok=True)
-CLIENTS: dict[str, Client] = {}
+SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-def get_client(account: str) -> Client | None:
-    clean = account.lstrip("@").strip()
-    if clean in CLIENTS:
-        return CLIENTS[clean]
-    session_file = SESSIONS_DIR / f"{clean}.json"
-    if not session_file.exists():
-        print(f"[SKIP] Missing session file: {session_file}")
-        return None
-    cl = Client()
-    cl.load_settings(str(session_file))
-    CLIENTS[clean] = cl
-    return cl
+def shortcode_to_media_id(shortcode: str) -> str:
+    media_id = 0
+    for ch in shortcode:
+        if ch in SHORTCODE_ALPHABET:
+            media_id = media_id * 64 + SHORTCODE_ALPHABET.index(ch)
+    return str(media_id)
 
-def perform_instagram_action(cl: Client, url: str) -> bool:
-    # يدعم المتابعة (بروفايل) أو الإعجاب (منشور / ريلز)
-    if "/p/" in url or "/reel/" in url or "/tv/" in url:
-        media_pk = cl.media_pk_from_url(url)
-        return bool(cl.media_like(media_pk))
-    match = re.search(r"instagram\\.com/([^/?#]+)", url)
-    if match:
-        target_username = match.group(1)
-        user_id = cl.user_id_from_username(target_username)
-        return bool(cl.user_follow(user_id))
+def load_sessions() -> dict[str, requests.Session]:
+    sessions: dict[str, requests.Session] = {}
+    for f in sorted(SESSIONS_DIR.glob("*.json")):
+        saved = json.loads(f.read_text(encoding="utf-8"))
+        uname = str(saved.get("username") or f.stem).lstrip("@").lower()
+        sid = str(saved.get("sessionid", "")).strip()
+        csrf = str(saved.get("csrftoken", "")).strip()
+        if len(sid) < 20:
+            continue
+        s = requests.Session()
+        s.headers.update({
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+            "X-IG-App-ID": "936619743392459",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRFToken": csrf or "missing",
+            "Referer": "https://www.instagram.com/",
+        })
+        s.cookies.set("sessionid", sid, domain=".instagram.com")
+        if csrf:
+            s.cookies.set("csrftoken", csrf, domain=".instagram.com")
+        sessions[uname] = s
+    return sessions
+
+def perform_action(sess: requests.Session, url: str) -> bool:
+    m = re.search(r"instagram\\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)", url)
+    if m:
+        mid = shortcode_to_media_id(m.group(1))
+        r = sess.post(f"https://www.instagram.com/api/v1/web/likes/{mid}/like/", timeout=15)
+        return r.status_code == 200 and r.json().get("status") == "ok"
+    u = re.search(r"instagram\\.com/([^/?#]+)", url)
+    if u:
+        info = sess.get("https://www.instagram.com/api/v1/users/web_profile_info/", params={"username": u.group(1)}, timeout=15)
+        uid = info.json().get("data", {}).get("user", {}).get("id") if info.status_code == 200 else None
+        if uid:
+            f = sess.post(f"https://www.instagram.com/api/v1/web/friendships/{uid}/follow/", timeout=15)
+            return f.status_code == 200 and f.json().get("status") == "ok"
     return False
 
-@app.post("/run")
-def run_batch():
-    payload = request.get_json(silent=True) or {}
-    orders = payload.get("orders", [])
-    completed = []
-
-    for order in orders:
-        order_id = order.get("order_id")
-        account = order.get("account", "")
-        url = order.get("url", "")
-        cl = get_client(account)
-        if not cl:
-            continue
-        try:
-            if perform_instagram_action(cl, url):
-                completed.append({"order_id": order_id, "account": account})
-        except Exception as exc:
-            print(f"[ERR] order={order_id} account={account}: {exc}")
-
-    return jsonify({"completed": completed})
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path.split("?")[0] != "/run":
+            self.send_response(404); self.end_headers(); return
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        orders = json.loads(self.rfile.read(length) or b"{}").get("orders", [])
+        sessions = load_sessions()
+        completed = []
+        for o in orders:
+            sess = sessions.get(str(o.get("account", "")).lstrip("@").lower())
+            if sess and perform_action(sess, str(o.get("url", ""))):
+                completed.append({"order_id": o["order_id"], "account": o["account"]})
+        body = json.dumps({"completed": completed}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "8000"))
-    app.run(host="0.0.0.0", port=port)
+    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8000"))), Handler).serve_forever()
 `;
 }
 
