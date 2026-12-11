@@ -461,6 +461,10 @@ async function startServer(): Promise<void> {
       return;
     }
     sessionApiToken = raw;
+    if (workerState.status === "error") {
+      workerState.status = "idle";
+    }
+    workerState.lastError = null;
     addLog("info", "token_updated", `تم ربط مفتاح API (${maskToken(raw)}).`);
     res.json({
       connected: true,

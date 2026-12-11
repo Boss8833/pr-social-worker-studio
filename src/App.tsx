@@ -119,16 +119,17 @@ export default function App() {
     if (session.connected) {
       void fetchServices();
     }
-  }, [session.connected, fetchServices]);
+  }, [session.connected, session.maskedToken, fetchServices]);
 
   useEffect(() => {
     const pollMs =
       worker.status === "running" || worker.status === "waiting_retry" ? 2500 : 8000;
     const timer = setInterval(() => {
       void fetchWorkerState();
+      void fetchSession();
     }, pollMs);
     return () => clearInterval(timer);
-  }, [worker.status, fetchWorkerState]);
+  }, [worker.status, fetchWorkerState, fetchSession]);
 
   const handleSaveToken = async (e: React.FormEvent) => {
     e.preventDefault();
