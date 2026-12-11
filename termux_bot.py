@@ -1,14 +1,98 @@
 import getpass
+import json
 import os
 import re
 import time
 from pathlib import Path
 import requests
-from instagrapi import Client
 
 API = "https://api.pr.social/api/v1"
 SESSIONS_DIR = Path("sessions")
 SESSIONS_DIR.mkdir(exist_ok=True)
+
+IG_APP_ID = "936619743392459"
+SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+)
+
+
+def shortcode_to_media_id(shortcode: str) -> str:
+    media_id = 0
+    for ch in shortcode:
+        if ch in SHORTCODE_ALPHABET:
+            media_id = media_id * 64 + SHORTCODE_ALPHABET.index(ch)
+    return str(media_id)
+
+
+def make_ig_session(sessionid: str, csrftoken: str = "") -> requests.Session:
+    s = requests.Session()
+    s.headers.update(
+        {
+            "User-Agent": USER_AGENT,
+            "X-IG-App-ID": IG_APP_ID,
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://www.instagram.com/",
+            "Origin": "https://www.instagram.com",
+        }
+    )
+    s.cookies.set("sessionid", sessionid, domain=".instagram.com")
+    if csrftoken:
+        s.cookies.set("csrftoken", csrftoken, domain=".instagram.com")
+    else:
+        r = s.get("https://www.instagram.com/", timeout=15)
+        token = s.cookies.get("csrftoken") or ""
+        if not token:
+            m = re.search(r'"csrf_token":"([^"]+)"', r.text)
+            token = m.group(1) if m else ""
+        if token:
+            s.cookies.set("csrftoken", token, domain=".instagram.com")
+    csrf = s.cookies.get("csrftoken") or csrftoken or "missing"
+    s.headers["X-CSRFToken"] = csrf
+    return s
+
+
+def login_with_password(username: str, password: str) -> tuple[str, str] | None:
+    s = requests.Session()
+    s.headers.update(
+        {
+            "User-Agent": USER_AGENT,
+            "X-IG-App-ID": IG_APP_ID,
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://www.instagram.com/accounts/login/",
+            "Origin": "https://www.instagram.com",
+        }
+    )
+    home = s.get("https://www.instagram.com/accounts/login/", timeout=15)
+    csrf = s.cookies.get("csrftoken") or ""
+    if not csrf:
+        m = re.search(r'"csrf_token":"([^"]+)"', home.text)
+        csrf = m.group(1) if m else ""
+    s.headers["X-CSRFToken"] = csrf
+
+    ts = int(time.time())
+    resp = s.post(
+        "https://www.instagram.com/api/v1/web/accounts/login/ajax/",
+        data={
+            "username": username,
+            "enc_password": f"#PWD_INSTAGRAM_BROWSER:0:{ts}:{password}",
+            "queryParams": "{}",
+            "optIntoOneTap": "false",
+        },
+        timeout=20,
+    )
+    try:
+        data = resp.json()
+    except Exception:
+        print("تعذر قراءة رد تسجيل الدخول من إنستغرام.")
+        return None
+
+    if data.get("authenticated") and s.cookies.get("sessionid"):
+        return s.cookies.get("sessionid", ""), s.cookies.get("csrftoken", csrf)
+
+    print(f"لم يكتمل الدخول بكلمة المرور: {data.get('message') or data}")
+    return None
 
 
 def ask_token() -> str:
@@ -22,39 +106,61 @@ def ask_token() -> str:
         print("المفتاح غير صحيح، يجب أن يبدأ بـ prsa_")
 
 
-def login_instagram_accounts() -> dict[str, Client]:
-    clients: dict[str, Client] = {}
+def load_or_add_accounts() -> dict[str, requests.Session]:
+    sessions: dict[str, requests.Session] = {}
     existing = sorted(SESSIONS_DIR.glob("*.json"))
     if existing:
         print(f"\nتم العثور على {len(existing)} جلسة محفوظة:")
         for f in existing:
-            uname = f.stem
-            cl = Client()
             try:
-                cl.load_settings(str(f))
-                clients[uname.lower()] = cl
-                print(f"  - @{uname} (جاهز)")
+                saved = json.loads(f.read_text(encoding="utf-8"))
+                uname = str(saved.get("username") or f.stem).lstrip("@").lower()
+                sid = str(saved.get("sessionid", "")).strip()
+                csrf = str(saved.get("csrftoken", "")).strip()
+                if sid:
+                    sessions[uname] = make_ig_session(sid, csrf)
+                    print(f"  - @{uname} (جاهز)")
             except Exception as exc:
-                print(f"  - @{uname} (فشل تحميل الجلسة: {exc})")
+                print(f"  - {f.name} (خطأ: {exc})")
 
-    add_more = "y" if not clients else input("\nهل تريد تسجيل حساب إنستغرام جديد؟ (y/n): ").strip().lower()
+    add_more = "y" if not sessions else input("\nهل تريد إضافة حساب إنستغرام آخر؟ (y/n): ").strip().lower()
     while add_more == "y":
         username = input("اسم مستخدم إنستغرام (بدون @): ").strip().lstrip("@")
         if not username:
             break
-        password = getpass.getpass("كلمة مرور إنستغرام: ")
-        cl = Client()
-        try:
-            cl.login(username, password)
-            session_path = SESSIONS_DIR / f"{username}.json"
-            cl.dump_settings(str(session_path))
-            clients[username.lower()] = cl
-            print(f"تم تسجيل وحفظ جلسة @{username} بنجاح.")
-        except Exception as exc:
-            print(f"فشل تسجيل الدخول لـ @{username}: {exc}")
+
+        mode = input("اختر طريقة الربط: [1] لصق sessionid (الأضمن)  [2] اسم المستخدم وكلمة المرور [1]: ").strip()
+        creds: tuple[str, str] | None = None
+        if mode == "2":
+            pwd = getpass.getpass("كلمة مرور إنستغرام: ")
+            creds = login_with_password(username, pwd)
+
+        if not creds:
+            sid = input("الصق قيمة cookie الـ sessionid لحسابك: ").strip()
+            if sid:
+                creds = (sid, "")
+
+        if creds:
+            sess = make_ig_session(creds[0], creds[1])
+            out_file = SESSIONS_DIR / f"{username.lower()}.json"
+            out_file.write_text(
+                json.dumps(
+                    {
+                        "username": username.lower(),
+                        "sessionid": creds[0],
+                        "csrftoken": sess.cookies.get("csrftoken", creds[1]),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            sessions[username.lower()] = sess
+            print(f"تم حفظ جلسة @{username} في {out_file}.")
+
         add_more = input("إضافة حساب آخر؟ (y/n): ").strip().lower()
 
-    return clients
+    return sessions
 
 
 def link_accounts_to_pr(token: str, usernames: list[str]) -> bool:
@@ -75,7 +181,7 @@ def link_accounts_to_pr(token: str, usernames: list[str]) -> bool:
         f"نشط حاليًا: {resp.get('total_active', 0)}"
     )
     if resp.get("on_site"):
-        print(f"تنبيه (on_site): الحسابات {resp['on_site']} مستخدمة في الموقع الرئيسي ولا تعمل عبر API.")
+        print(f"تنبيه (on_site): الحسابات {resp['on_site']} مسجلة على الموقع الرئيسي ولا تقبل API.")
     if resp.get("taken"):
         print(f"تنبيه (taken): الحسابات {resp['taken']} مرتبطة بمفتاح آخر.")
     if resp.get("confirm"):
@@ -105,27 +211,49 @@ def choose_service(token: str) -> tuple[int, int]:
     return service_id, interval
 
 
-def execute_action(cl: Client, url: str) -> bool:
-    if "/p/" in url or "/reel/" in url or "/tv/" in url:
-        media_pk = cl.media_pk_from_url(url)
-        return bool(cl.media_like(media_pk))
-    match = re.search(r"instagram\.com/([^/?#]+)", url)
-    if match:
-        target_user = match.group(1)
-        user_id = cl.user_id_from_username(target_user)
-        return bool(cl.user_follow(user_id))
+def execute_instagram_action(sess: requests.Session, url: str) -> bool:
+    # 1) Like post/reel
+    media_match = re.search(r"instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)", url)
+    if media_match:
+        media_id = shortcode_to_media_id(media_match.group(1))
+        r = sess.post(
+            f"https://www.instagram.com/api/v1/web/likes/{media_id}/like/",
+            timeout=15,
+        )
+        return r.status_code == 200 and r.json().get("status") == "ok"
+
+    # 2) Follow user profile
+    user_match = re.search(r"instagram\.com/([^/?#]+)", url)
+    if user_match:
+        target = user_match.group(1).strip().lstrip("@")
+        info = sess.get(
+            "https://www.instagram.com/api/v1/users/web_profile_info/",
+            params={"username": target},
+            timeout=15,
+        )
+        if info.status_code != 200:
+            return False
+        user_id = info.json().get("data", {}).get("user", {}).get("id")
+        if not user_id:
+            return False
+        follow = sess.post(
+            f"https://www.instagram.com/api/v1/web/friendships/{user_id}/follow/",
+            timeout=15,
+        )
+        return follow.status_code == 200 and follow.json().get("status") == "ok"
+
     return False
 
 
 def main() -> None:
-    print("=== PR.social Termux Auto Bot ===")
+    print("=== PR.social Termux Auto Bot (Zero-Dependency Mode) ===")
     token = ask_token()
-    clients = login_instagram_accounts()
-    if not clients:
-        print("لا توجد حسابات إنستغرام مسجلة. أعد التشغيل وسجّل حسابًا واحدًا على الأقل.")
+    sessions = load_or_add_accounts()
+    if not sessions:
+        print("لا توجد جلسات إنستغرام. أعد التشغيل وأضف حسابًا واحدًا على الأقل.")
         return
 
-    link_accounts_to_pr(token, list(clients.keys()))
+    link_accounts_to_pr(token, list(sessions.keys()))
     service_id, poll_interval = choose_service(token)
     print(f"\nبدأ البوت للخدمة #{service_id} كل {poll_interval} ثوانٍ...\n")
 
@@ -159,11 +287,11 @@ def main() -> None:
             done = []
             for o in orders:
                 acc = str(o.get("account", "")).lstrip("@").lower()
-                cl = clients.get(acc)
-                if not cl:
+                sess = sessions.get(acc)
+                if not sess:
                     continue
                 try:
-                    ok = execute_action(cl, str(o.get("url", "")))
+                    ok = execute_instagram_action(sess, str(o.get("url", "")))
                     if ok:
                         done.append({"order_id": o["order_id"], "account": o["account"]})
                         print(f"  [OK] #{o['order_id']} -> {o['url']}")
